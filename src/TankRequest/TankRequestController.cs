@@ -13,6 +13,7 @@ namespace TankRequest
     /// </summary>
     public class TankRequestController
     {
+        private static readonly object LedgerGate = new object();
         private readonly dynamic _cph;
         private readonly Dictionary<string, object> _args;
         private readonly StateService _stateService;
@@ -94,6 +95,34 @@ namespace TankRequest
         /// </summary>
         public bool Execute()
         {
+            string action = DetectAction();
+            if (action == "roadmap_connected")
+            {
+                _cph.SetGlobalVar("tq.roadmap.seConnected", true, false);
+                PollRoadmap();
+                return true;
+            }
+            if (action == "roadmap_disconnected" || action == "startup")
+                _cph.SetGlobalVar("tq.roadmap.seConnected", false, false);
+            if (action == "roadmap_poll") { PollRoadmap(); return true; }
+            if (action == "roadmap_disconnected") return true;
+            // All ledger operations serialize, so duplicate/parallel Tip triggers cannot double-credit.
+            lock (LedgerGate) return ExecuteLedger();
+        }
+
+        private void PollRoadmap()
+        {
+            try
+            {
+                var config = RoadmapSupportService.LoadConfig(GetGlobal("cfg.roadmapConfigPath"));
+                var service = new RoadmapSupportService(GetGlobal, SetGlobal, LogInfo);
+                service.Poll(config, () => (bool)_cph.GetGlobalVar<bool>("tq.roadmap.seConnected", false));
+            }
+            catch { LogWarn("[Roadmap] Configuration unavailable; polling skipped."); }
+        }
+
+        private bool ExecuteLedger()
+        {
             // Cleanup all expired tokens on every call
             CleanupAllExpiredTokens();
             
@@ -147,6 +176,9 @@ namespace TankRequest
 
         private string DetectAction()
         {
+            if (Arg("action").StartsWith("roadmap_", StringComparison.Ordinal)) return Arg("action");
+            if (Arg("__source") == "StreamElementsConnected") return "roadmap_connected";
+            if (Arg("__source") == "StreamElementsDisconnected") return "roadmap_disconnected";
             string command = Arg("command");
             string rewardName = Arg("rewardName");
             string triggerName = Arg("triggerName");

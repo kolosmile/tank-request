@@ -74,6 +74,13 @@ namespace TankRequest.Handlers
             }
 
             var state = _stateService.Load();
+            string tipId = eventSource == "StreamElements" ? Arg("tipId") : "";
+            if (state.processedTipIds == null) state.processedTipIds = new Dictionary<string, DateTime>();
+            if (!string.IsNullOrEmpty(tipId) && state.processedTipIds.ContainsKey(tipId))
+            {
+                LogInfo("[CreditTokens] Duplicate SE tip ignored: " + tipId);
+                return;
+            }
             
             // Check for ID migration/merge logic
             if (!string.IsNullOrEmpty(tipperUserId) && 
@@ -102,6 +109,14 @@ namespace TankRequest.Handlers
             if (tokens <= 0) return;
 
             _tokenService.Credit(user, tokens, "credit");
+            if (!string.IsNullOrEmpty(tipId))
+            {
+                var cutoff = DateTime.UtcNow.AddDays(-90);
+                var expiredIds = new List<string>();
+                foreach (var item in state.processedTipIds) if (item.Value < cutoff) expiredIds.Add(item.Key);
+                foreach (var id in expiredIds) state.processedTipIds.Remove(id);
+                state.processedTipIds[tipId] = DateTime.UtcNow;
+            }
             _stateService.Save(state);
 
             int balance = _tokenService.GetActiveBalance(user);

@@ -10,8 +10,9 @@
     <PackageReference Include="Newtonsoft.Json" Version="13.0.1" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
     <Reference Include="Microsoft.CSharp" />
+    <Reference Include="System.Net.Http" />
   </ItemGroup>
-  <Target Name="CopyDllToRoot" AfterTargets="Build">
+  <Target Name="CopyDllToRoot" AfterTargets="Build" Condition="'$(SkipRootDllCopy)' != 'true'">
     <Copy SourceFiles="$(OutputPath)TankRequest.dll" DestinationFolder="$(ProjectDir)..\.." />
   </Target>
 </Project>

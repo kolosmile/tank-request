@@ -144,3 +144,6 @@ StyleCop.Cache
 
 # Thumbnails
 Thumbs.db
+
+# Roadmap service credentials are local only.
+roadmap-support.local.json

@@ -12,6 +12,8 @@ namespace TankRequest.Models
         public Dictionary<string, UserState> users { get; set; } = new Dictionary<string, UserState>();
         public List<QueueItem> supporterQueue { get; set; } = new List<QueueItem>();
         public List<QueueItem> normalQueue { get; set; } = new List<QueueItem>();
+        // Persisted with the credit in the same ledger write; SE replays within 90 days are ignored.
+        public Dictionary<string, DateTime> processedTipIds { get; set; } = new Dictionary<string, DateTime>();
     }
 
     /// <summary>

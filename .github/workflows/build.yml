@@ -1,0 +1,23 @@
+name: Build TankRequest
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet run --project test/RoadmapSupport.Test/RoadmapSupport.Test.csproj
+      - run: dotnet build src/TankRequest/TankRequest.csproj -c Release -p:SkipRootDllCopy=true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TankRequest
+          path: |
+            src/TankRequest/bin/Release/net48/TankRequest.dll
+            roadmap-support.example.json
+            src/Wrapper/TankRequestWrapper.cs
+            docs/roadmap-support.md
