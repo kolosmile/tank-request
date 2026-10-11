@@ -32,6 +32,8 @@ namespace TankRequest.Services
         public string Stage { get; set; }
         public string TipId { get; set; }
         public int HttpStatus { get; set; }
+        // Existing journals without this field used EUR. New deliveries explicitly use USD 1:1.
+        public string SeCurrency { get; set; } = "EUR";
     }
 
     /// <summary>Imports confirmed roadmap supports into SE. Tokens come only from the existing SE Tip handler.</summary>
@@ -85,7 +87,7 @@ namespace TankRequest.Services
                     if (ev == null) return;
                     if (!ValidEvent(ev)) { _log("[Roadmap] Invalid event; not sent to SE."); return; }
                     string id = (string)ev["id"];
-                    var delivery = new RoadmapDelivery { Event = ev, Stage = "preparing" };
+                    var delivery = new RoadmapDelivery { Event = ev, Stage = "preparing", SeCurrency = "USD" };
                     journal[id] = delivery; Save(journal);
                     var begin = Backend(cfg, Receipt(delivery, "begin"));
                     if (!begin.Ok) { journal.Remove(id); Save(journal); _log("[Roadmap] Begin not confirmed; SE POST not attempted (HTTP " + begin.Status + ")."); return; }
@@ -97,7 +99,8 @@ namespace TankRequest.Services
                     var payload = new JObject {
                         ["user"] = new JObject { ["userId"] = refreshed["twitch_user_id"].DeepClone(), ["username"] = refreshed["twitch_login"].DeepClone(), ["email"] = "roadmap-import@example.com" },
                         ["provider"] = refreshed["provider"].DeepClone(), ["message"] = refreshed["message"].DeepClone(),
-                        ["amount"] = (decimal)refreshed["amount_minor"] / 100m, ["currency"] = "EUR", ["imported"] = true,
+                        // Reward policy, not FX conversion: 1 EUR support = 1 USD for SE rewards.
+                        ["amount"] = (decimal)refreshed["amount_minor"] / 100m, ["currency"] = delivery.SeCurrency, ["imported"] = true,
                     };
                     RoadmapHttpResult imported;
                     try { imported = _request("POST", SeUrl(cfg, ""), cfg.SeJwt, payload); }
@@ -130,7 +133,7 @@ namespace TankRequest.Services
             var matches = (result.Body["docs"] as JArray ?? new JArray()).OfType<JObject>()
                 .Where(t => (string)t["donation"]?["message"] == (string)d.Event["message"] &&
                     (string)t["donation"]?["user"]?["username"] == (string)d.Event["twitch_login"] &&
-                    (string)t["donation"]?["currency"] == "EUR" && (decimal?)t["donation"]?["amount"] == (decimal)d.Event["amount_minor"] / 100m &&
+                    (string)t["donation"]?["currency"] == d.SeCurrency && (decimal?)t["donation"]?["amount"] == (decimal)d.Event["amount_minor"] / 100m &&
                     (string)t["status"] == "success" && IsTipId((string)t["_id"])).ToArray();
             if (matches.Length == 1) { d.TipId = (string)matches[0]["_id"]; d.Stage = "complete"; }
             else d.Stage = "uncertain"; // Operator checks absent/ambiguous imports; never automatic resend.

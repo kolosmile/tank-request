@@ -20,7 +20,7 @@ void Assert(bool ok, string msg) { if (!ok) throw new Exception(msg); }
         if (url.Contains("streamelements"))
         {
             Assert(method == "POST", "Successful import must not need reconciliation"); posts++;
-            Assert((decimal)body["amount"] == 5m && (bool)body["imported"], "EUR amount/import flag wrong");
+            Assert((decimal)body["amount"] == 5m && (string)body["currency"] == "USD" && (bool)body["imported"], "5 EUR must import as 5 USD, without FX conversion");
             Assert(globals["tq.roadmap.deliveries"].Contains("sending"), "Journal must precede SE POST");
             return new RoadmapHttpResult { Status = 200, Body = new JObject { ["_id"] = Tip, ["status"] = "success" } };
         }
@@ -46,7 +46,7 @@ foreach (bool found in new[] { true, false })
         {
             if (method == "POST") { posts++; throw new TimeoutException(); }
             var docs = new JArray();
-            if (found) docs.Add(new JObject { ["_id"] = Tip, ["status"] = "success", ["donation"] = new JObject { ["message"] = "ROADMAP:" + Id, ["currency"] = "EUR", ["amount"] = 5, ["user"] = new JObject { ["username"] = "mrscheff" } } });
+            if (found) docs.Add(new JObject { ["_id"] = Tip, ["status"] = "success", ["donation"] = new JObject { ["message"] = "ROADMAP:" + Id, ["currency"] = "USD", ["amount"] = 5, ["user"] = new JObject { ["username"] = "mrscheff" } } });
             return new RoadmapHttpResult { Status = 200, Body = new JObject { ["docs"] = docs } };
         }
         if ((string)body["action"] == "claim") return new RoadmapHttpResult { Status = 200, Body = new JObject { ["event"] = claims++ == 0 ? Event() : null } };

@@ -4,6 +4,12 @@ A szerver tárolja a sikeres támogatást. A tankkérő lekéri, majd egyetlen
 SE tip importot végez; az SE intézi a pontokat és a Streambossot, a meglévő
 SE Tip trigger pedig a tokent. Nincs külön közvetlen tokenjóváírás.
 
+A fizetés és az adatbázis pénzneme EUR. Az SE import jutalomszámítása
+szándékosan 1:1: **5 EUR támogatás → 5 USD import**, árfolyamlekérdezés
+nélkül. Így a dolláralapú SE szabályok és a roadmap jutalmai azonos számértékből
+dolgoznak. Az SE előzményekben ezért USD látszik, a fizetési nyilvántartásban
+EUR. A régi, már elkezdett EUR importok ellenőrzése az eredeti pénznemmel történik.
+
 ## Frissítés és egyszeri Streamer.bot setup
 
 1. A GitHub Actions `Build TankRequest` futásának `TankRequest` artifactjából
