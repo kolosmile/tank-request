@@ -34,6 +34,7 @@ namespace TankRequest.Services
         public int HttpStatus { get; set; }
         // Existing journals without this field used EUR. New deliveries explicitly use USD 1:1.
         public string SeCurrency { get; set; } = "EUR";
+        public DateTimeOffset? SendStartedAt { get; set; }
     }
 
     /// <summary>Imports confirmed roadmap supports into SE. Tokens come only from the existing SE Tip handler.</summary>
@@ -95,10 +96,12 @@ namespace TankRequest.Services
                     if (refreshed != null) refreshed["claim_token"] = ev["claim_token"].DeepClone();
                     if (refreshed == null || !ValidEvent(refreshed)) { delivery.Stage = "uncertain"; Save(journal); return; }
                     delivery.Event = refreshed;
+                    if (!string.IsNullOrWhiteSpace((string)refreshed["alert_message"]))
+                        delivery.SendStartedAt = DateTimeOffset.UtcNow;
                     delivery.Stage = "sending"; Save(journal); // Durable marker before the irreversible SE request.
                     var payload = new JObject {
                         ["user"] = new JObject { ["userId"] = refreshed["twitch_user_id"].DeepClone(), ["username"] = refreshed["twitch_login"].DeepClone(), ["email"] = "roadmap-import@example.com" },
-                        ["provider"] = refreshed["provider"].DeepClone(), ["message"] = refreshed["message"].DeepClone(),
+                        ["provider"] = refreshed["provider"].DeepClone(), ["message"] = AlertMessage(refreshed),
                         // Reward policy, not FX conversion: 1 EUR support = 1 USD for SE rewards.
                         ["amount"] = (decimal)refreshed["amount_minor"] / 100m, ["currency"] = delivery.SeCurrency, ["imported"] = true,
                     };
@@ -127,6 +130,29 @@ namespace TankRequest.Services
         private void Recover(RoadmapSupportConfig cfg, RoadmapDelivery d)
         {
             if (d.Stage == "complete" || d.Stage == "failed") return;
+            if (d.SendStartedAt.HasValue)
+            {
+                var started = d.SendStartedAt.Value;
+                var name = (string)d.Event["twitch_login"];
+                var query = "?limit=100&offset=0&sort=-createdAt&username=" + Uri.EscapeDataString(name) +
+                    "&after=" + started.AddMinutes(-2).ToUnixTimeMilliseconds() +
+                    "&before=" + started.AddMinutes(2).ToUnixTimeMilliseconds();
+                var lookup = _request("GET", SeUrl(cfg, query), cfg.SeJwt, null);
+                var candidates = (lookup.Body["docs"] as JArray ?? new JArray()).OfType<JObject>()
+                    .Where(t => IsTipId((string)t["_id"]) && (string)t["status"] == "success" &&
+                        (string)t["provider"] == (string)d.Event["provider"] &&
+                        string.Equals((string)t["donation"]?["user"]?["username"], name, StringComparison.OrdinalIgnoreCase) &&
+                        (string)t["donation"]?["message"] == AlertMessage(d.Event) &&
+                        (string)t["donation"]?["currency"] == d.SeCurrency &&
+                        (decimal?)t["donation"]?["amount"] == (decimal)d.Event["amount_minor"] / 100m &&
+                        DateTimeOffset.TryParse((string)t["createdAt"], out var created) &&
+                        created >= started.AddMinutes(-2) && created <= started.AddMinutes(2))
+                    .Select(t => (string)t["_id"]).ToArray();
+                _log("[Roadmap] Manual reconciliation for " + (string)d.Event["id"] +
+                    ": SE lookup HTTP " + lookup.Status + "; candidate tip IDs: " + string.Join(", ", candidates));
+                d.Stage = "uncertain";
+                return;
+            }
             // Exact unique message, scoped donor; do not infer absence from a bounded list.
             var result = _request("GET", SeUrl(cfg, "?limit=100&offset=0&sort=-createdAt&username=" + Uri.EscapeDataString((string)d.Event["twitch_login"]) + "&message=" + Uri.EscapeDataString((string)d.Event["message"])), cfg.SeJwt, null);
             if (!result.Ok) throw new InvalidOperationException("SE reconciliation unavailable");
@@ -152,6 +178,7 @@ namespace TankRequest.Services
         private static string SeUrl(RoadmapSupportConfig cfg, string suffix) => "https://api.streamelements.com/kappa/v2/tips/" + cfg.SeChannelId + suffix;
         private void Save(Dictionary<string, RoadmapDelivery> journal) => _set(JournalKey, JsonConvert.SerializeObject(journal));
         private static bool IsTipId(string value) => value != null && System.Text.RegularExpressions.Regex.IsMatch(value, "^[a-f0-9]{24}$");
+        private static string AlertMessage(JObject ev) => (string)ev["alert_message"] ?? (string)ev["message"];
         private static bool ValidConfig(RoadmapSupportConfig cfg) => Uri.TryCreate(cfg.ApiUrl, UriKind.Absolute, out var url) && url.Scheme == "https" &&
             string.IsNullOrEmpty(url.UserInfo) && string.IsNullOrEmpty(url.Query) && string.IsNullOrEmpty(url.Fragment) &&
             cfg.ApiToken.Length >= 32 && IsTipId(cfg.SeChannelId) && !string.IsNullOrWhiteSpace(cfg.SeJwt);

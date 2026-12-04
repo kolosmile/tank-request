@@ -8,7 +8,7 @@ const string Id = "554d2f03-1ce8-40de-b268-f4a0a011f574";
 const string Claim = "28a55a37-dbb2-4b23-b963-ceb74fba3ae4";
 const string Tip = "6acbc78cc256a9a98ec6d91a";
 var cfg = new RoadmapSupportConfig { Enabled = true, ApiUrl = "https://example.com/api/roadmap/rewards", ApiToken = new string('x', 40), SeChannelId = new string('a', 24), SeJwt = "test-only" };
-JObject Event() => new JObject { ["id"] = Id, ["claim_token"] = Claim, ["twitch_login"] = "mrscheff", ["twitch_user_id"] = "47167396", ["amount_minor"] = 500, ["currency"] = "EUR", ["message"] = "ROADMAP:" + Id, ["provider"] = "mrscheff-roadmap" };
+JObject Event() => new JObject { ["id"] = Id, ["claim_token"] = Claim, ["twitch_login"] = "mrscheff", ["twitch_user_id"] = "47167396", ["amount_minor"] = 500, ["currency"] = "EUR", ["message"] = "ROADMAP:" + Id, ["alert_message"] = "Roadmap közösségi platform", ["provider"] = "mrscheff-roadmap" };
 void Assert(bool ok, string msg) { if (!ok) throw new Exception(msg); }
 
 // ACK outage followed by restart: only the receipt is retried, not the import.
@@ -20,6 +20,7 @@ void Assert(bool ok, string msg) { if (!ok) throw new Exception(msg); }
         if (url.Contains("streamelements"))
         {
             Assert(method == "POST", "Successful import must not need reconciliation"); posts++;
+            Assert((string)body["message"] == (string)Event()["alert_message"], "Use the website's alert message");
             Assert((decimal)body["amount"] == 5m && (string)body["currency"] == "USD" && (bool)body["imported"], "5 EUR must import as 5 USD, without FX conversion");
             Assert(globals["tq.roadmap.deliveries"].Contains("sending"), "Journal must precede SE POST");
             return new RoadmapHttpResult { Status = 200, Body = new JObject { ["_id"] = Tip, ["status"] = "success" } };
@@ -37,7 +38,7 @@ void Assert(bool ok, string msg) { if (!ok) throw new Exception(msg); }
     Assert(calls.IndexOf("begin") < calls.IndexOf("complete"), "Begin order wrong");
 }
 
-// Ambiguous POST accepted remotely: reconcile exact marker, ACK found receipt, never resend.
+// Ambiguous POST: list candidates for manual reconciliation and never resend.
 foreach (bool found in new[] { true, false })
 {
     var globals = new Dictionary<string, string>(); int posts = 0, claims = 0; string ack = "";
@@ -46,7 +47,8 @@ foreach (bool found in new[] { true, false })
         {
             if (method == "POST") { posts++; throw new TimeoutException(); }
             var docs = new JArray();
-            if (found) docs.Add(new JObject { ["_id"] = Tip, ["status"] = "success", ["donation"] = new JObject { ["message"] = "ROADMAP:" + Id, ["currency"] = "USD", ["amount"] = 5, ["user"] = new JObject { ["username"] = "mrscheff" } } });
+            Assert(url.Contains("&after=") && url.Contains("&before="), "Search must use the send time window");
+            if (found) docs.Add(new JObject { ["_id"] = Tip, ["status"] = "success", ["provider"] = "mrscheff-roadmap", ["createdAt"] = DateTimeOffset.UtcNow.ToString("O"), ["donation"] = new JObject { ["message"] = Event()["alert_message"], ["currency"] = "USD", ["amount"] = 5, ["user"] = new JObject { ["username"] = "mrscheff" } } });
             return new RoadmapHttpResult { Status = 200, Body = new JObject { ["docs"] = docs } };
         }
         if ((string)body["action"] == "claim") return new RoadmapHttpResult { Status = 200, Body = new JObject { ["event"] = claims++ == 0 ? Event() : null } };
@@ -54,7 +56,7 @@ foreach (bool found in new[] { true, false })
         ack = (string)body["action"]; return new RoadmapHttpResult { Status = 200 };
     });
     service.Poll(cfg, true); service.Poll(cfg, true);
-    Assert(posts == 1 && ack == (found ? "complete" : "uncertain"), "Ambiguous import was repeated or misclassified");
+    Assert(posts == 1 && ack == "uncertain", "Ambiguous import was repeated or misclassified");
 }
 
 // Actual existing Tip handler, including a persisted ledger reload: credit only once.
